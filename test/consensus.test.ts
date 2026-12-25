@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mineBlock } from "../src/block.js";
 import { blockReward, COIN, HALVING_INTERVAL, MAX_SUPPLY } from "../src/consensus.js";
 import { createWallet } from "../src/crypto.js";
 import { Blockchain } from "../src/blockchain.js";
@@ -30,10 +31,32 @@ test("wallets can receive mining rewards and sign transactions", () => {
   assert.equal(chain.validateChain(), true);
 });
 
-test("chain validation detects modified block contents", () => {
+test("chain replay detects modified block contents even when proof of work is recomputed", () => {
   const chain = new Blockchain();
   const miner = createWallet();
   chain.minePending(miner.address);
-  chain.chain[1]!.transactions[0]!.amount = "999";
+  const block = chain.chain[1]!;
+  const { hash: _oldHash, ...body } = block;
+  body.transactions[0]!.amount = (51n * COIN).toString();
+  chain.chain[1] = mineBlock(body);
+  assert.equal(chain.validateChain(), false);
+});
+
+test("chain replay detects corrupted cached account state", () => {
+  const chain = new Blockchain();
+  const miner = createWallet();
+  chain.minePending(miner.address);
+  chain.balances.set(miner.address, 1n);
+  assert.equal(chain.validateChain(), false);
+});
+
+test("chain validation rejects a block with an altered difficulty", () => {
+  const chain = new Blockchain();
+  const miner = createWallet();
+  chain.minePending(miner.address);
+  const block = chain.chain[1]!;
+  const { hash: _oldHash, ...body } = block;
+  body.difficulty = 0;
+  chain.chain[1] = mineBlock(body);
   assert.equal(chain.validateChain(), false);
 });
