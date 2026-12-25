@@ -125,7 +125,7 @@ export class Blockchain {
           coinbaseCount++;
           if (txIndex !== block.transactions.length - 1) return false;
           if (tx.publicKey !== undefined || tx.signature !== undefined) return false;
-          if (tx.nonce !== block.height || amount <= 0n) return false;
+          if (tx.nonce !== block.height) return false;
           coinbaseAmount += amount;
           continue;
         }
