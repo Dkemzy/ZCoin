@@ -23,6 +23,24 @@ export class Blockchain {
     this.chain.push(genesis);
   }
 
+  static fromBlocks(blocks: Block[]): Blockchain {
+    if (!Array.isArray(blocks) || blocks.length === 0) {
+      throw new Error("Stored chain must contain a genesis block.");
+    }
+    const instance = new Blockchain();
+    instance.chain.splice(0, instance.chain.length, ...blocks);
+    for (const block of blocks.slice(1)) {
+      if (!Array.isArray(block.transactions)) {
+        throw new Error("Stored block has an invalid transaction list.");
+      }
+      instance.applyTransactions(block.transactions);
+    }
+    if (!instance.validateChain()) {
+      throw new Error("Stored chain failed consensus validation.");
+    }
+    return instance;
+  }
+
   get height(): number { return this.chain.length - 1; }
   get tip(): Block { return this.chain[this.chain.length - 1]!; }
 
