@@ -5,6 +5,9 @@ import {
   Transaction, transactionId, verifyTransactionSignature
 } from "./transaction.js";
 
+const ADDRESS_PATTERN = /^[0-9a-f]{40}$/;
+const AMOUNT_PATTERN = /^(0|[1-9][0-9]*)$/;
+
 export class Blockchain {
   readonly chain: Block[] = [];
   readonly pending: Transaction[] = [];
@@ -35,7 +38,7 @@ export class Blockchain {
     if (!tx.from) throw new Error("Only the protocol can create coinbase transactions.");
     const amount = BigInt(tx.amount);
     if (amount <= 0n) throw new Error("Transaction amount must be positive.");
-    if (!/^[0-9a-f]{40}$/.test(tx.to)) throw new Error("Recipient address is invalid.");
+    if (!ADDRESS_PATTERN.test(tx.to)) throw new Error("Recipient address is invalid.");
     if (!verifyTransactionSignature(tx)) throw new Error("Invalid transaction signature.");
     if (tx.nonce !== this.nextNonce(tx.from) +
       this.pending.filter(p => p.from === tx.from).length) {
@@ -54,7 +57,7 @@ export class Blockchain {
   }
 
   minePending(minerAddress: string): Block {
-    if (!/^[0-9a-f]{40}$/.test(minerAddress)) throw new Error("Miner address is invalid.");
+    if (!ADDRESS_PATTERN.test(minerAddress)) throw new Error("Miner address is invalid.");
     const height = this.height + 1;
     const reward = blockReward(height);
     const remaining = MAX_SUPPLY - this.totalMinted;
@@ -75,18 +78,89 @@ export class Blockchain {
     return block;
   }
 
+  /**
+   * Rebuilds consensus state from the block history instead of trusting the
+   * node's cached balances, nonces, or minted-supply counter.
+   */
   validateChain(): boolean {
     if (this.chain.length === 0) return false;
+
+    const expectedGenesis = mineBlock({
+      height: 0, timestamp: 0, previousHash: "0".repeat(64),
+      nonce: 0, difficulty: INITIAL_DIFFICULTY, transactions: []
+    });
+    const genesis = this.chain[0]!;
+    if (JSON.stringify(genesis) !== JSON.stringify(expectedGenesis)) return false;
+
+    const replayBalances = new Map<string, bigint>();
+    const replayNonces = new Map<string, number>();
+    const seenTransactions = new Set<string>();
+    let replayMinted = 0n;
+
     for (let i = 1; i < this.chain.length; i++) {
-      const current = this.chain[i]!;
+      const block = this.chain[i]!;
       const previous = this.chain[i - 1]!;
-      const { hash, ...body } = current;
-      if (current.previousHash !== previous.hash) return false;
-      if (calculateBlockHash(body) !== hash) return false;
-      if (!hash.startsWith("0".repeat(current.difficulty))) return false;
-      if (current.height !== i) return false;
+      if (!Number.isSafeInteger(block.height) || block.height !== i) return false;
+      if (!Number.isSafeInteger(block.timestamp) || block.timestamp < previous.timestamp) return false;
+      if (!Number.isSafeInteger(block.nonce) || block.nonce < 0) return false;
+      if (block.difficulty !== INITIAL_DIFFICULTY) return false;
+      if (block.previousHash !== previous.hash) return false;
+      if (!Array.isArray(block.transactions) || block.transactions.length === 0) return false;
+
+      const { hash, ...body } = block;
+      if (!/^[0-9a-f]{64}$/.test(hash) || calculateBlockHash(body) !== hash) return false;
+      if (!hash.startsWith("0".repeat(block.difficulty))) return false;
+
+      let coinbaseCount = 0;
+      let coinbaseAmount = 0n;
+      for (let txIndex = 0; txIndex < block.transactions.length; txIndex++) {
+        const tx = block.transactions[txIndex]!;
+        if (!tx || !ADDRESS_PATTERN.test(tx.to)) return false;
+        if (!AMOUNT_PATTERN.test(tx.amount)) return false;
+        if (!Number.isSafeInteger(tx.nonce) || tx.nonce < 0) return false;
+        if (!Number.isSafeInteger(tx.timestamp) || tx.timestamp < 0) return false;
+        const amount = BigInt(tx.amount);
+
+        if (tx.from === null) {
+          coinbaseCount++;
+          if (txIndex !== block.transactions.length - 1) return false;
+          if (tx.publicKey !== undefined || tx.signature !== undefined) return false;
+          if (tx.nonce !== block.height || amount <= 0n) return false;
+          coinbaseAmount += amount;
+          continue;
+        }
+
+        if (!tx.from || !ADDRESS_PATTERN.test(tx.from) || amount <= 0n) return false;
+        if (tx.publicKey === undefined || tx.signature === undefined) return false;
+        if (!verifyTransactionSignature(tx)) return false;
+        const id = transactionId(tx);
+        if (seenTransactions.has(id)) return false;
+        seenTransactions.add(id);
+
+        const expectedNonce = replayNonces.get(tx.from) ?? 0;
+        if (tx.nonce !== expectedNonce) return false;
+        const senderBalance = replayBalances.get(tx.from) ?? 0n;
+        if (senderBalance < amount) return false;
+        replayBalances.set(tx.from, senderBalance - amount);
+        replayBalances.set(tx.to, (replayBalances.get(tx.to) ?? 0n) + amount);
+        replayNonces.set(tx.from, expectedNonce + 1);
+      }
+
+      if (coinbaseCount !== 1) return false;
+      const scheduledReward = blockReward(block.height);
+      const remainingSupply = MAX_SUPPLY - replayMinted;
+      const allowedReward = scheduledReward > remainingSupply ? remainingSupply : scheduledReward;
+      if (coinbaseAmount !== allowedReward) return false;
+
+      const coinbase = block.transactions[block.transactions.length - 1]!;
+      replayBalances.set(coinbase.to, (replayBalances.get(coinbase.to) ?? 0n) + coinbaseAmount);
+      replayMinted += coinbaseAmount;
+      if (replayMinted > MAX_SUPPLY) return false;
     }
-    return true;
+
+    return replayMinted === this.totalMinted &&
+      mapsEqual(replayBalances, this.balances) &&
+      mapsEqual(replayNonces, this.nonces);
   }
 
   private validateBlockTransactions(txs: Transaction[], includeCoinbase: boolean): void {
@@ -134,6 +208,14 @@ export class Blockchain {
       }
     }
   }
+}
+
+function mapsEqual<K, V>(left: Map<K, V>, right: Map<K, V>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (!right.has(key) || right.get(key) !== value) return false;
+  }
+  return true;
 }
 
 export function addressFromPublicKey(publicKey: string): string {
