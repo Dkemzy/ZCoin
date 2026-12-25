@@ -26,7 +26,7 @@ if (chain.height === 0) {
   console.log("Existing chain loaded; no new block mined.");
 }
 
-console.log("Miner balance: ", formatZcn(chain.totalMinted), "ZCN total minted");
+console.log("Total minted:  ", formatZcn(chain.totalMinted), "ZCN");
 console.log("Maximum supply:", formatZcn(MAX_SUPPLY), "ZCN");
 console.log("Chain valid:   ", chain.validateChain());
-console.log("\\nThis is a local prototype. Do not use real funds or expose private keys.");
+console.log("This is a local prototype. Do not use real funds or expose private keys.");
