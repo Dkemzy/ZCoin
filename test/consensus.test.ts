@@ -31,7 +31,7 @@ test("wallets can receive mining rewards and sign transactions", () => {
   const block = chain.minePending(miner.address);
   assert.equal(block.height, 2);
   assert.equal(chain.balanceOf(recipient.address), 5n * COIN);
-  assert.equal(chain.balanceOf(miner.address), 145n * COIN);
+  assert.equal(chain.balanceOf(miner.address), 95n * COIN);
   assert.equal(chain.validateChain(), true);
 });
 
@@ -82,7 +82,7 @@ test("blockchain survives a save and restart with balances and nonces intact", a
 
     const restored = await loadBlockchain(filePath);
     assert.equal(restored.height, 2);
-    assert.equal(restored.balanceOf(miner.address), 143n * COIN);
+    assert.equal(restored.balanceOf(miner.address), 93n * COIN);
     assert.equal(restored.balanceOf(recipient.address), 7n * COIN);
     assert.equal(restored.nextNonce(miner.address), 1);
     assert.equal(restored.totalMinted, 100n * COIN);
